@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mini Messenger — Single File</title>
+  <style>
+    :root{--bg:#f5f7fb;--card:#ffffff;--accent:#2b90ff;--me:#daf1ff;--you:#f1f3f5;--muted:#8a94a6}
+    *{box-sizing:border-box}
+    html,body{height:100%;margin:0;font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{background:linear-gradient(180deg,var(--bg),#eef3fb);display:flex;align-items:center;justify-content:center;padding:20px}
+
+    .app{width:100%;max-width:920px;height:700px;background:var(--card);border-radius:14px;box-shadow:0 10px 30px rgba(20,30,60,.08);display:grid;grid-template-columns:320px 1fr;overflow:hidden}
+
+    /* left column */
+    .sidebar{border-right:1px solid #eef2f6;padding:18px;display:flex;flex-direction:column;gap:12px}
+    .brand{display:flex;align-items:center;gap:12px}
+    .logo{width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,var(--accent),#8e5bff);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700}
+    .title{font-weight:600}
+    .search{display:flex;gap:8px}
+    .search input{flex:1;padding:10px;border-radius:10px;border:1px solid #eef2f6;background:#fafbff}
+
+    .conversations{overflow:auto;padding-right:6px}
+    .conv{display:flex;align-items:center;gap:12px;padding:10px;border-radius:10px;cursor:pointer}
+    .conv:hover{background:#fbfdff}
+    .avatar{width:44px;height:44px;border-radius:10px;background:#e6eefc;display:flex;align-items:center;justify-content:center;color:var(--accent);font-weight:700}
+    .meta{flex:1}
+    .name{font-weight:600}
+    .preview{color:var(--muted);font-size:13px}
+
+    /* main chat */
+    .chat{display:flex;flex-direction:column;height:100%}
+    .header{display:flex;align-items:center;gap:12px;padding:18px;border-bottom:1px solid #eef2f6}
+    .chat-body{flex:1;padding:20px;overflow:auto;background:linear-gradient(180deg,#f7f9fc,transparent)}
+    .messages{max-width:720px;margin:0 auto;display:flex;flex-direction:column;gap:10px}
+    .msg{display:flex;gap:10px;align-items:flex-end}
+    .msg.you{justify-content:flex-start}
+    .msg.me{justify-content:flex-end}
+    .bubble{max-width:62%;padding:12px 14px;border-radius:14px;line-height:1.3;font-size:14px}
+    .bubble.you{background:var(--you);border-top-left-radius:6px}
+    .bubble.me{background:var(--me);border-top-right-radius:6px}
+    .meta-row{display:flex;gap:8px;align-items:center;margin-top:6px}
+    .time{font-size:12px;color:var(--muted)}
+    .typing{color:var(--muted);font-style:italic}
+
+    .composer{padding:12px;border-top:1px solid #eef2f6;display:flex;gap:8px;align-items:center}
+    .composer input[type='text']{flex:1;padding:12px;border-radius:12px;border:1px solid #eef2f6}
+    .icon-btn{background:#fff;border:1px solid #eef2f6;padding:8px;border-radius:10px;cursor:pointer}
+    .send{background:var(--accent);color:#fff;border:none;padding:10px 14px;border-radius:10px;cursor:pointer}
+
+    .small{font-size:12px;color:var(--muted)}
+    .attachments img{max-width:140px;border-radius:8px;margin-top:8px;display:block}
+
+    /* responsive */
+    @media (max-width:720px){.app{grid-template-columns:1fr} .sidebar{display:none}}
+  </style>
+</head>
+<body>
+  <div class="app" role="application">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="logo">M</div>
+        <div>
+          <div class="title">Mini Messenger</div>
+          <div class="small">Single-file demo</div>
+        </div>
+      </div>
+
+      <div class="search">
+        <input id="search" placeholder="Search or start new chat" />
+        <button class="icon-btn" title="New">+</button>
+      </div>
+
+      <div class="conversations" id="conversations" aria-live="polite"></div>
+
+      <div class="small">Local demo — messages saved in browser storage</div>
+    </aside>
+
+    <section class="chat">
+      <div class="header">
+        <div class="avatar">A</div>
+        <div>
+          <div id="chat-title" style="font-weight:600">Alice</div>
+          <div id="chat-sub" class="small">Last seen just now</div>
+        </div>
+      </div>
+
+      <div class="chat-body" id="chatBody">
+        <div class="messages" id="messages"></div>
+      </div>
+
+      <div class="composer">
+        <label class="icon-btn" title="Attach">
+          <input id="file" type="file" accept="image/*" style="display:none" />
+          📎
+        </label>
+        <button id="emojiBtn" class="icon-btn">🙂</button>
+        <input id="messageInput" type="text" placeholder="Type a message" autocomplete="off" />
+        <button id="sendBtn" class="send">Send</button>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    // Simple messenger single-file demo
+    // Data structure: conversations stored in localStorage under 'mm:conversations'
+
+    const STORAGE_KEY = 'mm:conversations_v1';
+    const DEFAULT = [{id:'alice', name:'Alice', avatar:'A', messages:[
+      {from:'you',text:'Hey! This is Alice. Try sending a message.',ts:Date.now()-1000*60*60}
+    ]}];
+
+    const qs = s => document.querySelector(s);
+    const qsa = s => document.querySelectorAll(s);
+
+    let conversations = load();
+    let currentId = conversations[0].id;
+
+    const convContainer = qs('#conversations');
+    const messagesEl = qs('#messages');
+    const chatTitle = qs('#chat-title');
+    const chatSub = qs('#chat-sub');
+    const messageInput = qs('#messageInput');
+    const sendBtn = qs('#sendBtn');
+    const fileInput = qs('#file');
+    const emojiBtn = qs('#emojiBtn');
+    const chatBody = qs('#chatBody');
+
+    function load(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : DEFAULT.slice();
+      }catch(e){return DEFAULT.slice()}
+    }
+    function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(conversations))}
+
+    function renderConversations(filter=''){
+      convContainer.innerHTML='';
+      conversations.forEach(c=>{
+        if(filter && !c.name.toLowerCase().includes(filter.toLowerCase())) return;
+        const last = c.messages[c.messages.length-1];
+        const div = document.createElement('div'); div.className='conv'; div.dataset.id=c.id;
+        div.innerHTML = `
+          <div class="avatar">${c.avatar||c.name.charAt(0)}</div>
+          <div class="meta">
+            <div class="name">${c.name}</div>
+            <div class="preview">${last ? (last.text||'📷 image') : ''}</div>
+          </div>
+        `;
+        div.addEventListener('click',()=>{openConversation(c.id)});
+        convContainer.appendChild(div);
+      })
+    }
+
+    function openConversation(id){
+      currentId = id;
+      const c = conversations.find(x=>x.id===id);
+      chatTitle.textContent = c.name;
+      chatSub.textContent = 'Last seen just now';
+      renderMessages(c.messages);
+    }
+
+    function renderMessages(msgs){
+      messagesEl.innerHTML='';
+      msgs.forEach(m=>{
+        const row = document.createElement('div'); row.className = 'msg '+(m.from==='me'?'me':'you');
+        const bubble = document.createElement('div'); bubble.className = 'bubble '+(m.from==='me'?'me':'you');
+        // text
+        if(m.text) bubble.innerHTML = escapeHtml(m.text).replace(/\n/g,'<br>');
+        // attachments
+        if(m.image){
+          const img = document.createElement('img'); img.src = m.image; img.alt='attachment'; img.style.maxWidth='240px'; img.style.display='block'; img.style.marginTop='8px'; bubble.appendChild(img);
+        }
+        row.appendChild(bubble);
+        const meta = document.createElement('div'); meta.className='meta-row';
+        const t = document.createElement('div'); t.className='time'; t.textContent = formatTime(m.ts);
+        meta.appendChild(t);
+        row.appendChild(meta);
+        messagesEl.appendChild(row);
+      })
+      // scroll to bottom
+      setTimeout(()=>chatBody.scrollTop = chatBody.scrollHeight,50);
+    }
+
+    function formatTime(ts){
+      const d = new Date(ts);
+      return d.toLocaleString();
+    }
+
+    function escapeHtml(s){
+      return s.replace(/[&<>\"]+/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'})[c] || c);
+    }
+
+    // send message
+    function sendMessage(text, image=null){
+      text = (text||'').trim();
+      if(!text && !image) return;
+      const conv = conversations.find(c=>c.id===currentId);
+      const msg = {from:'me', text, image, ts:Date.now()};
+      conv.messages.push(msg);
+      save();
+      renderMessages(conv.messages);
+      renderConversations();
+      messageInput.value='';
+      // fake reply after delay
+      simulateReply(conv);
+    }
+
+    function simulateReply(conv){
+      // show typing indicator
+      chatSub.textContent = conv.name + ' is typing...';
+      setTimeout(()=>{
+        const possible = [
+          "Nice!",
+          "Got it 👍",
+          "That's interesting.",
+          "Haha 😄",
+          "I'll get back to you later.",
+          "Cool — thanks for telling me!"
+        ];
+        const reply = {from:'you', text:possible[Math.floor(Math.random()*possible.length)], ts:Date.now()};
+        conv.messages.push(reply);
+        save();
+        if(conv.id===currentId){
+          renderMessages(conv.messages);
+          chatSub.textContent = 'Last seen just now';
+        }
+        renderConversations();
+      }, 900 + Math.random()*1600);
+    }
+
+    // file handling
+    fileInput.addEventListener('change', async (e)=>{
+      const f = e.target.files[0];
+      if(!f) return;
+      const data = await readFileAsDataURL(f);
+      sendMessage('', data);
+      fileInput.value = '';
+    });
+
+    function readFileAsDataURL(file){
+      return new Promise((res,rej)=>{
+        const r = new FileReader(); r.onload = ()=>res(r.result); r.onerror = rej; r.readAsDataURL(file);
+      })
+    }
+
+    // emoji picker (very small)
+    const emojis = ['😀','😅','😂','😍','👍','🎉','😢','🤔','🔥','🙏'];
+    emojiBtn.addEventListener('click',()=>{
+      const menu = document.createElement('div'); menu.style.position='absolute'; menu.style.bottom='70px'; menu.style.right='40px'; menu.style.background='#fff'; menu.style.border='1px solid #eef2f6'; menu.style.borderRadius='10px'; menu.style.padding='10px'; menu.style.boxShadow='0 6px 20px rgba(20,30,60,.08)';
+      emojis.forEach(e=>{
+        const b = document.createElement('button'); b.textContent = e; b.style.fontSize='18px'; b.style.margin='6px'; b.style.border='none'; b.style.background='transparent'; b.style.cursor='pointer';
+        b.addEventListener('click',()=>{ messageInput.value += e; document.body.removeChild(menu); messageInput.focus(); });
+        menu.appendChild(b);
+      });
+      document.body.appendChild(menu);
+      const close = ev => { if(!menu.contains(ev.target)) document.body.removeChild(menu); document.removeEventListener('click',close); };
+      setTimeout(()=>document.addEventListener('click',close),50);
+    });
+
+    // send on click or enter
+    sendBtn.addEventListener('click',()=>sendMessage(messageInput.value));
+    messageInput.addEventListener('keydown',e=>{ if(e.key==='Enter' && !e.shiftKey){ e.preventDefault(); sendMessage(messageInput.value); } });
+
+    // search
+    qs('#search').addEventListener('input',e=>renderConversations(e.target.value));
+
+    // initial render
+    renderConversations();
+    openConversation(currentId);
+
+    // utility: create a new conversation when + clicked
+    qs('.icon-btn[title="New"]').addEventListener('click', ()=>{
+      const name = prompt('New conversation name') || ('User '+(conversations.length+1));
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g,'-') + '-' + Math.floor(Math.random()*9999);
+      const c = {id, name, avatar: name.charAt(0).toUpperCase(), messages:[]};
+      conversations.unshift(c);
+      save(); renderConversations(); openConversation(c.id);
+    });
+
+    // small helper: keep localStorage in sync if another tab updates
+    window.addEventListener('storage', ()=>{ conversations = load(); renderConversations(); if(!conversations.find(c=>c.id===currentId)) currentId = conversations[0].id; openConversation(currentId); });
+
+  </script>
+</body>
+</html>
